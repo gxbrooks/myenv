@@ -112,12 +112,12 @@ Use `tmp/` for local-only notes (reboot checklists, agent scratch); see `.gitign
    ```
    
    The script will automatically:
-   - Install XFCE4, LightDM, xdotool, and xscreensaver packages
+   - Install XFCE4, LightDM, xdotool, xscreensaver, and xfce4-clipman-plugin packages
    - **Switch to LightDM display manager** (no manual prompt!)
    - **Set XFCE4 as default session** (no manual selection needed!)
    - Create symbolic links from your home directory to repository config files
    - Run `diagnose/wake_on_kvm.sh` to configure KVM switch workarounds
-   - Set up autostart entries for display refresh and screensaver
+   - Set up autostart entries for display refresh, screensaver and clipboard history
    - **Prompt you to restart** with interactive choice
 
 3. **Choose how to restart** (if display manager changed):
@@ -370,13 +370,38 @@ the Python binding (`pip3 install --user --break-system-packages duckdb`, since 
 668 externally-managed). Used for the CMDB/CSDM reporting scripts (see `~/cmdb_reporting.md` and the
 `cmdb-analysis` repo).
 
+### Clipboard history (xfce4-clipman)
+
+`assert/assert_xfce4.sh` installs **`xfce4-clipman-plugin`** (which pulls in `xfce4-clipman`, the
+daemon) so past clipboard entries stay browsable desktop-wide. Installing the package is not enough
+on its own: Ubuntu ships `/etc/xdg/autostart/xfce4-clipman-plugin-autostart.desktop` with
+`Hidden=true`, so nothing ever launches the daemon. `autostart/xfce4-clipman-plugin-autostart.desktop`
+in this repository reuses that exact filename — a user entry of the same name replaces the system
+one — and `~/.config/autostart` is already a link to `autostart/`, so the override ships with the
+rest of the session config.
+
+An autostart entry only fires at the next login, so `assert_xfce4.sh` also starts `xfce4-clipman`
+for the session you are already in, exactly as it does for `xscreensaver`. If clipman is already on
+the Xfce panel as a plugin, the script leaves it be rather than running a second clipboard manager
+behind it.
+
+History behaviour is set in the `xfce4-panel` xfconf channel (the same keys the panel plugin uses):
+
+| Property | Value |
+|----------|-------|
+| `/plugins/clipman/settings/max-texts-in-history` | `50` |
+| `/plugins/clipman/settings/save-on-quit` | `true` |
+
+Browse the history from the tray icon, or bind a key to `xfce4-popup-clipman`. The settings dialog
+is `xfce4-clipman-settings`.
+
 ## How It Works
 
 ### assert/assert_xfce4.sh
 
 The desktop assert script performs all configuration automatically (also accepts `--Check` for dry-run and `--Debug`). It lives in `assert/`; the repo root is its parent directory.
 
-1. **Install Packages**: XFCE4, LightDM, xdotool, xscreensaver
+1. **Install Packages**: XFCE4, LightDM, xdotool, xscreensaver, xfce4-clipman-plugin
 2. **Set LightDM as Default Display Manager** (V1.1+)
    - Detects current display manager
    - Switches to LightDM non-interactively
@@ -387,6 +412,7 @@ The desktop assert script performs all configuration automatically (also accepts
 4. **Link ~/.xprofile**: X session startup commands
 5. **Link ~/.config/autostart**: Autostart directory
 6. **Link ~/.xscreensaver**: Screensaver configuration
+   - Also asserts the `xscreensaver` and `xfce4-clipman` daemons are running in the current session, not merely installed, and sets the clipman history depth / save-on-quit via xfconf
 7. **Install helpers** to `/usr/local/bin`: `refresh_display_kvm.sh`, `recover_xfce_freeze.sh`, `assert_amdgpu.sh`
 8. **AMD iGPU freeze mitigation**: runs `assert/assert_amdgpu.sh` (firmware, compositor, optional `amdgpu.dc`)
 9. **Run `diagnose/wake_on_kvm.sh`**: KVM switch workarounds (see below)

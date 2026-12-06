@@ -6,10 +6,11 @@
 #   Installs XFCE4/LightDM and related packages, sets them as the defaults, links the
 #   repo dotfiles (~/.xprofile, autostart, kitty.conf, .xscreensaver), places the Kitty
 #   panel launcher, installs the KVM helpers, and delegates all AMD iGPU freeze mitigation
-#   to assert/assert_amdgpu.sh. Also asserts the xscreensaver daemon is actually running
-#   and responsive for the current graphical session (not just installed) — a package
-#   install does not retroactively start the daemon in a session that predates it; only
-#   the autostart entry does, and only at the next login. Idempotent. Lives in assert/;
+#   to assert/assert_amdgpu.sh. Also asserts that the xscreensaver and xfce4-clipman
+#   (clipboard history) daemons are actually running and responsive for the current
+#   graphical session, not merely installed — a package install does not retroactively
+#   start a daemon in a session that predates it; only the autostart entry does, and only
+#   at the next login. Idempotent. Lives in assert/;
 #   invoked by assert_myenv.sh (or install_myenv.sh) or run standalone. The repo root is
 #   the parent of assert/.
 #
@@ -52,7 +53,7 @@ SUPPRESS_VOLMAN_NOISE=false
 script_name="$(basename "${BASH_SOURCE[0]}")"
 
 show_help() {
-    sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^#\s\{0,1\}//'
+    sed -n '2,41p' "${BASH_SOURCE[0]}" | sed 's/^#\s\{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -189,6 +190,23 @@ myenv_xfce_plugin_on_panel() {
     return 1
 }
 
+# Clipman ships as both a panel plugin and a standalone daemon, and the two are separate
+# clipboard managers competing for the same selections. If the plugin is already on a panel
+# it owns the history, so section 6b must not start a second manager behind it.
+myenv_xfce_find_clipman_panel_plugin() {
+    local prop pid ptype
+    while IFS= read -r prop; do
+        [[ "$prop" =~ ^/plugins/plugin-([0-9]+)$ ]] || continue
+        pid="${BASH_REMATCH[1]}"
+        ptype=$(xfconf-query -c xfce4-panel -p "$prop" -v 2>/dev/null || true)
+        if [[ "$ptype" == "clipman" ]]; then
+            echo "$pid"
+            return 0
+        fi
+    done < <(xfconf-query -c xfce4-panel -l 2>/dev/null | grep -E '^/plugins/plugin-[0-9]+$' || true)
+    return 1
+}
+
 myenv_xfce_sync_kitty_launcher_file() {
     local plugin_id=$1
     local dir="$HOME/.config/xfce4/panel/launcher-$plugin_id"
@@ -232,7 +250,10 @@ fi
 #############################################
 echo "🔍 Checking for required packages..."
 
-packages=("xfce4" "lightdm" "xdotool" "xscreensaver" "xscreensaver-data" "xscreensaver-gl")
+# xfce4-clipman-plugin pulls in xfce4-clipman, which owns the daemon this script starts
+# below; keeping both in one array means a standalone assert_xfce4 run can install what it
+# then asserts is running, exactly as it does for xscreensaver.
+packages=("xfce4" "lightdm" "xdotool" "xscreensaver" "xscreensaver-data" "xscreensaver-gl" "xfce4-clipman-plugin")
 packages_to_install=()
 
 for package in "${packages[@]}"; do
@@ -631,6 +652,69 @@ else
 fi
 
 #############################################
+# 6b. Assert the clipboard-history daemon (xfce4-clipman) is running
+#############################################
+# Installing xfce4-clipman-plugin does NOT give you clipboard history: Debian/Ubuntu ship
+# /etc/xdg/autostart/xfce4-clipman-plugin-autostart.desktop with Hidden=true, so the daemon
+# sits on disk and nothing ever launches it. autostart/xfce4-clipman-plugin-autostart.desktop
+# in this repo deliberately reuses that upstream filename — a user entry of the same name
+# replaces the system one, which is how the shipped-disabled copy gets overridden — and
+# section 5 links it into ~/.config/autostart. That only takes effect at the next login, so,
+# as with xscreensaver, start the daemon here for the session that is already running.
+echo "🔧 Xfce clipboard history (xfce4-clipman)..."
+
+# Depth and save-on-quit live in the xfce4-panel channel under the clipman property base,
+# whether clipman runs as the panel plugin or standalone; the daemon reads them at startup.
+MYENV_CLIPMAN_HISTORY_DEPTH=50
+
+if ! command -v xfconf-query >/dev/null 2>&1; then
+    echo "⚠️  xfconf-query not in PATH; skipped clipman history settings"
+elif ! xfconf-query -c xfce4-panel -l >/dev/null 2>&1; then
+    echo "⚠️  No xfce4-panel xfconf channel (log in to Xfce once, then re-run assert_xfce4); skipped clipman history settings"
+else
+    while IFS='|' read -r clip_prop clip_type clip_want; do
+        clip_cur=$(xfconf-query -c xfce4-panel -p "$clip_prop" -v 2>/dev/null || echo "")
+        if [[ "$clip_cur" == "$clip_want" ]]; then
+            echo "✓ clipman $clip_prop already $clip_want"
+        elif $CHECK; then
+            echo "Check   : Would set xfce4-panel $clip_prop to $clip_want (currently ${clip_cur:-unset})"
+        elif xfconf-query -c xfce4-panel -p "$clip_prop" -t "$clip_type" -s "$clip_want" --create 2>/dev/null; then
+            echo "✓ Set clipman $clip_prop to $clip_want"
+        else
+            echo "⚠️  Could not set clipman $clip_prop (unexpected xfconf state)"
+        fi
+    done <<EOF
+/plugins/clipman/settings/max-texts-in-history|int|$MYENV_CLIPMAN_HISTORY_DEPTH
+/plugins/clipman/settings/save-on-quit|bool|true
+EOF
+fi
+
+if [[ -z "${DISPLAY:-}" ]]; then
+    echo "⚠️  No DISPLAY in this shell; skipping clipman daemon check (run interactively in the GUI session, or log in once, to verify/start it)"
+elif ! command -v xfce4-clipman >/dev/null 2>&1; then
+    echo "⚠️  xfce4-clipman not in PATH; skipping daemon check (xfce4-clipman-plugin not installed yet)"
+elif clipman_plugin_id=$(myenv_xfce_find_clipman_panel_plugin); then
+    echo "✓ clipman runs as Xfce panel plugin $clipman_plugin_id; not starting the standalone daemon as well"
+elif pgrep -x -u "$(id -u)" xfce4-clipman >/dev/null 2>&1; then
+    echo "✓ xfce4-clipman daemon is already running"
+elif $CHECK; then
+    echo "Check   : clipman daemon not running; would run: xfce4-clipman &"
+else
+    echo "→ clipman daemon not running; starting it for this session"
+    nohup xfce4-clipman >/dev/null 2>&1 &
+    disown
+    for _ in 1 2 3 4 5; do
+        sleep 1
+        pgrep -x -u "$(id -u)" xfce4-clipman >/dev/null 2>&1 && break
+    done
+    if pgrep -x -u "$(id -u)" xfce4-clipman >/dev/null 2>&1; then
+        echo "✓ xfce4-clipman daemon started (clipboard history available from the tray icon)"
+    else
+        echo "⚠️  Started xfce4-clipman but no daemon process is present; check manually"
+    fi
+fi
+
+#############################################
 # 7. Install refresh_display_kvm.sh to /usr/local/bin
 #############################################
 echo "🔧 Installing refresh_display_kvm.sh to /usr/local/bin..."
@@ -772,7 +856,7 @@ echo ""
 if $CHECK; then
     echo "✅ assert_xfce4 check complete (no changes applied)"
     echo ""
-    echo "Summary (dry-run): would ensure XFCE4/LightDM packages, session defaults, repo symlinks, Kitty config, Kitty panel launcher, xscreensaver daemon running, AMD GPU freeze mitigations (via assert/assert_amdgpu.sh), diagnose/ helpers, KVM persistence."
+    echo "Summary (dry-run): would ensure XFCE4/LightDM packages, session defaults, repo symlinks, Kitty config, Kitty panel launcher, xscreensaver daemon running, clipboard history (xfce4-clipman settings + daemon), AMD GPU freeze mitigations (via assert/assert_amdgpu.sh), diagnose/ helpers, KVM persistence."
     if [[ "$NEEDS_REBOOT" == "true" ]]; then
         echo "Check   : After a live run, LightDM restart would apply the new display manager and session."
     fi
@@ -792,7 +876,7 @@ echo "  2. Repo symlinks (~/.xprofile, autostart, kitty.conf, .xscreensaver), Xf
 echo "  3. KVM persistence (wake_on_kvm.sh when sudo granted)"
 echo ""
 echo "Summary of changes:"
-echo "  • XFCE4, LightDM, xdotool, and xscreensaver packages installed"
+echo "  • XFCE4, LightDM, xdotool, xscreensaver, and xfce4-clipman-plugin packages installed"
 echo "  • LightDM set as default display manager"
 echo "  • XFCE4 set as default session (system-wide and user-specific)"
 echo "  • ~/.xprofile → $PROJECT_DIR/.xprofile"
@@ -805,6 +889,7 @@ $SUPPRESS_VOLMAN_NOISE && echo "  • thunar-volman automount disabled (KVM USB 
 echo "  • recover_xfce_freeze.sh + escalate_xfce_freeze.sh + assert_amdgpu.sh installed to /usr/local/bin"
 echo "  • ~/.xscreensaver → $PROJECT_DIR/.xscreensaver"
 echo "  • xscreensaver daemon verified running (started it for this session if it wasn't)"
+echo "  • Clipboard history: xfce4-clipman daemon verified running, history depth $MYENV_CLIPMAN_HISTORY_DEPTH, saved on quit"
 echo "  • refresh_display_kvm.sh installed to /usr/local/bin"
 echo "  • KVM switch persistence configured (wake_on_kvm.sh)"
 echo ""
