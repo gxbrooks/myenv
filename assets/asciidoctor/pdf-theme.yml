@@ -1,0 +1,37 @@
+# Default asciidoctor-pdf theme for documents rendered by utils/render_adoc.sh.
+#
+# Mirrors the HTML styling in docinfo/docinfo.css that the renderer injects, so a
+# document reads the same in both outputs: 8pt listings, 9pt tables, and an indent per
+# nesting level for statements nested under a parent (meta-standard tpgs-for-tpgs,
+# Statement 2.7).
+#
+# A repository that needs a different look carries its own docs/asciidoctor/pdf-theme.yml;
+# the renderer prefers that over this default.
+extends: default
+
+base:
+  font-size: 10
+  line-height-length: 14
+
+code:
+  font-size: 8
+  line-height: 1.25
+
+table:
+  font-size: 9
+  head:
+    font-style: bold
+
+# `[.statement-child]` and `[.statement-grandchild]` on a statement paragraph.
+role:
+  statement-child:
+    margin-left: 18
+  statement-grandchild:
+    margin-left: 36
+
+caption:
+  font-style: italic
+  font-color: 5F5E5A
+
+heading:
+  font-color: 2C2C2A

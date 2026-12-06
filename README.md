@@ -50,9 +50,16 @@ myenv/
 │   ├── assert_amdgpu.sh               # AMD iGPU freeze config; --Check = health report
 │   ├── assert_dotfiles.sh             # Cursor settings/keybindings symlinks
 │   ├── assert_extensions.sh           # Cursor extensions from extensions.txt (skip in CURSOR_AGENT)
-│   ├── assert_gems.sh                 # Ruby gems (asciidoctor-pdf, asciidoctor-diagram, rouge)
+│   ├── assert_asciidoctor.sh          # AsciiDoctor gems + graphviz; checks the CLI actually runs
+│   ├── assert_gems.sh                 # Ruby gems primitive: --Gems "gem1 gem2 …"
 │   ├── assert_onedrive.sh             # rclone mount OneDrive/SharePoint → $HOME
 │   └── assertTailscale.sh             # Join tailnet (lab nodes only — standalone, not run by assert_myenv.sh)
+├── utils/                             # Cross-project utility scripts (run on demand, not at install)
+│   └── render_adoc.sh                 # Render .adoc → HTML/PDF with the shared house style
+├── assets/                            # Artifacts the utility scripts need
+│   └── asciidoctor/
+│       ├── pdf-theme.yml              # Default asciidoctor-pdf theme
+│       └── docinfo/                   # Default HTML docinfo (shared CSS)
 ├── diagnose/                          # On-demand diagnose & repair (not run at install by default)
 │   ├── recover_xfce_freeze.sh         # Recover frozen XFCE desktop over SSH (no reboot)
 │   ├── refresh_display_kvm.sh         # Full KVM display recovery (sudo, SSH-friendly)
@@ -78,7 +85,9 @@ myenv/
 └── assert_git.sh, assert_bashrc.sh, install_myenv.sh
 ```
 
-Config lives under `xfce/` and `kitty/`; scripts live under `assert/` (setup) and `diagnose/` (repair).
+Config lives under `xfce/` and `kitty/`; scripts live under `assert/` (setup, run by
+`assert_myenv.sh`), `diagnose/` (repair) and `utils/` (cross-project tools you invoke by hand).
+Anything a `utils/` script needs to read — themes, stylesheets, templates — lives under `assets/`.
 Use `tmp/` for local-only notes (reboot checklists, agent scratch); see `.gitignore`.
 
 ## Installation
@@ -332,14 +341,26 @@ The script removes leftover abraunegg `onedrive` units/config if they are presen
 
 ### AsciiDoc and PlantUML (documentation builds)
 
-`assert_packages.sh` installs `asciidoctor`, `graphviz`, and `plantuml`; **`draw.io` desktop** (official `.deb` from [jgraph/drawio-desktop](https://github.com/jgraph/drawio-desktop) GitHub releases — provides the `drawio` CLI for GUI editing and headless SVG/PNG export); **`csdm-injector`** (builds a local `.deb` from [`~/repos/csdm-injector`](https://github.com/gxbrooks/csdm-injector); override with `CSDM_INJECTOR_SRC` / `CSDM_INJECTOR_FORCE=1`); and **`context-variables`** (builds from [`~/repos/context-variables`](https://github.com/gxbrooks/context-variables); `CONTEXT_VARIABLES_SRC` / `CONTEXT_VARIABLES_FORCE=1` — provides `generate-contexts` / `vars-grid`). `assert_gems.sh` installs `asciidoctor-pdf`, `asciidoctor-diagram`, and `rouge` (server-side source highlighting for HTML/PDF). Together they render `[plantuml]` blocks in `.adoc` files to HTML and PDF (no Mermaid CLI or Kroki required).
+`assert_packages.sh` installs `ruby-full`, `graphviz`, and `plantuml`; **`draw.io` desktop** (official `.deb` from [jgraph/drawio-desktop](https://github.com/jgraph/drawio-desktop) GitHub releases — provides the `drawio` CLI for GUI editing and headless SVG/PNG export); **`csdm-injector`** (builds a local `.deb` from [`~/repos/csdm-injector`](https://github.com/gxbrooks/csdm-injector); override with `CSDM_INJECTOR_SRC` / `CSDM_INJECTOR_FORCE=1`); and **`context-variables`** (builds from [`~/repos/context-variables`](https://github.com/gxbrooks/context-variables); `CONTEXT_VARIABLES_SRC` / `CONTEXT_VARIABLES_FORCE=1` — provides `generate-contexts` / `vars-grid`). `assert_asciidoctor.sh` installs the gems — `asciidoctor`, `asciidoctor-pdf`, `asciidoctor-diagram` and `rouge` (server-side source highlighting, which `highlight.js` cannot do for PDF) — via the `assert_gems.sh` primitive. Together they render `[plantuml]` and `[graphviz]` blocks in `.adoc` files to HTML and PDF (no Mermaid CLI or Kroki required).
 
-After `assert_myenv.sh`, build a document from its directory:
+The `asciidoctor` CLI comes from the gem, not from apt: an apt `asciidoctor` would shadow the gem binstubs at a different version. The gems install with `--user-install`, so only the Ruby interpreter needs sudo. `assert_asciidoctor.sh` checks that `asciidoctor` **runs**, not just that it is on `PATH` — the binstubs pin a Ruby version in their shebang, so an OS upgrade that removes that interpreter leaves them installed but unrunnable.
+
+#### Rendering: `utils/render_adoc.sh`
+
+Render with the shared house style rather than calling `asciidoctor` directly — the wrapper adds `asciidoctor-diagram`, injects the shared docinfo CSS for HTML and the shared PDF theme, and puts the user gem bin directory on `PATH` so it works without a login shell:
 
 ```bash
-asciidoctor -r asciidoctor-diagram -a toc=left -a sectnums doc.adoc
-asciidoctor-pdf -r asciidoctor-diagram doc.adoc
+~/repos/myenv/utils/render_adoc.sh doc.adoc                  # HTML and PDF
+~/repos/myenv/utils/render_adoc.sh --Format pdf --Out out/ doc.adoc
 ```
+
+Styling is resolved per document, most specific first:
+
+1. `--Theme FILE` / `--Docinfo DIR` on the command line
+2. `<repo root>/docs/asciidoctor/{pdf-theme.yml,docinfo/}`, when the repository carries its own house style
+3. the defaults in `assets/asciidoctor/`
+
+A document that sets its own `:docinfodir:` keeps it.
 
 ### DuckDB
 

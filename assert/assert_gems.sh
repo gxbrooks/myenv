@@ -1,158 +1,103 @@
 #!/bin/bash
 #
-# Assert MyEnv — Ruby gems for documentation tooling (AsciiDoctor PDF/diagram/PlantUML).
-# Idempotent. Invoked by assert_myenv.sh or run standalone.
+# Assert MyEnv — Ruby gems primitive.
 #
-# Usage: assert_gems.sh [--Debug|-d] [--Check|-c]
+# Ensures the gems named on the command line are installed, the way assert_packages.sh
+# does for apt packages. Idempotent; only missing gems are installed. The caller decides
+# which gems it needs (see assert/assert_asciidoctor.sh for the documentation toolchain).
+#
+# Gems install with --user-install (into the user gem directory) so that no step after
+# the Ruby interpreter itself needs sudo. Gem binstubs pin the installing Ruby in their
+# shebang, so a gem installed under a since-removed interpreter is reported as missing
+# rather than as installed.
+#
+# Usage: assert_gems.sh [--Debug|-d] [--Check|-c] --Gems|-g "gem1 gem2 ..."
+
+set -uo pipefail
 
 DEBUG=false
 CHECK=false
+GEMS=()
 
 script_name="$(basename "${BASH_SOURCE[0]}")"
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         --Debug|-d) DEBUG=true ;;
         --Check|-c) CHECK=true ;;
+        --Gems|-g)
+            shift
+            # Read space-separated gem list
+            GEMS=($1)
+            ;;
         *)
             echo "Error   : Unrecognized argument $1 in $script_name." >&2
-            echo "Usage   : $script_name [--Debug|-d] [--Check|-c]" >&2
+            echo "Usage   : $script_name [--Debug|-d] [--Check|-c] --Gems|-g \"gem1 gem2 ...\"" >&2
             exit 1
             ;;
     esac
     shift
 done
 
-$DEBUG && echo "Debug   : Starting: $script_name"
-$DEBUG && echo "Debug   : script_dir = $script_dir"
-$DEBUG && echo "Debug   : CHECK = $CHECK"
-
-# rouge: server-side source highlighting for asciidoctor HTML and asciidoctor-pdf
-# (highlight.js is client-side only and does not colorize PDF).
-GEM_PACKAGES=(asciidoctor-pdf asciidoctor-diagram rouge)
-
-is_gem_installed() {
-    local gem_name=$1
-    gem list -i "$gem_name" >/dev/null 2>&1
-}
-
-gem_version_line() {
-    local gem_name=$1
-    gem list "$gem_name" 2>/dev/null | grep -E "^${gem_name} " | head -1
-}
-
-install_gem() {
-    local gem_name=$1
-    if is_gem_installed "$gem_name"; then
-        return 0
-    fi
-
-    if $CHECK; then
-        echo "Check   : Would install gem: $gem_name"
-        return 1
-    fi
-
-    if ! command -v gem >/dev/null 2>&1; then
-        echo "Error   : gem command not found; install ruby-rubygems via assert_packages.sh"
-        return 1
-    fi
-
-    echo "Info    : Installing gem: $gem_name"
-    # Prefer system gem dir; fall back to user install (no sudo).
-    # rouge ≥4 may need ruby-dev (strscan); pin 3.30.0 as a pure-Ruby fallback.
-    if sudo -n gem install "$gem_name" 2>/dev/null \
-        || gem install --user-install "$gem_name" 2>/dev/null \
-        || { [[ "$gem_name" == "rouge" ]] && gem install --user-install -v 3.30.0 rouge; }; then
-        echo "Result  : Successfully installed gem $gem_name"
-        return 0
-    fi
-    echo "Error   : Failed to install gem $gem_name"
-    return 1
-}
-
-verify_gem_commands() {
-    local cmd version
-
-    echo ""
-    echo "Info    : Verifying documentation gem commands..."
-    for cmd in asciidoctor-pdf; do
-        if command -v "$cmd" >/dev/null 2>&1; then
-            version="$("$cmd" --version 2>&1 | head -1)"
-            echo "✓ $cmd — $version"
-        else
-            echo "Warning : $cmd not found in PATH"
-            return 1
-        fi
-    done
-    return 0
-}
-
-$DEBUG && echo "Debug   : Ruby gems to check/install: ${GEM_PACKAGES[*]}"
-
-INSTALLED_COUNT=0
-ALREADY_INSTALLED_COUNT=0
-FAILED_COUNT=0
-FAILED_STEPS=()
-
-if ! command -v gem >/dev/null 2>&1; then
-    if $CHECK; then
-        echo "Check   : Would require gem (ruby-rubygems) before installing: ${GEM_PACKAGES[*]}"
-        echo "Result  : assert_gems check complete"
-        exit 0
-    fi
-    echo "Error   : gem command not found; run assert_packages.sh first (ruby-rubygems)"
+if [[ ${#GEMS[@]} -eq 0 ]]; then
+    echo "Error   : No gems specified. Use --Gems to provide a list." >&2
+    echo "Usage   : $script_name [--Debug|-d] [--Check|-c] --Gems|-g \"gem1 gem2 ...\"" >&2
     exit 1
 fi
 
-echo ""
-echo "📄 AsciiDoc / documentation toolchain (Ruby gems)..."
+if ! command -v gem >/dev/null 2>&1 || ! gem --version >/dev/null 2>&1; then
+    if $CHECK; then
+        echo "Check   : Would require a Ruby interpreter (ruby-full) before installing: ${GEMS[*]}"
+        exit 1
+    fi
+    echo "Error   : No runnable 'gem' command. Install a Ruby interpreter first" \
+         "(sudo apt-get install -y ruby-full)." >&2
+    exit 1
+fi
 
-for gem_name in "${GEM_PACKAGES[@]}"; do
-    if is_gem_installed "$gem_name"; then
-        ALREADY_INSTALLED_COUNT=$((ALREADY_INSTALLED_COUNT + 1))
-        echo "✓ gem $gem_name is already installed ($(gem_version_line "$gem_name"))"
+$DEBUG && echo "Debug   : Checking installation status for ${#GEMS[@]} gem(s)..."
+
+TO_INSTALL=()
+
+for g in "${GEMS[@]}"; do
+    if gem list --installed --exact "$g" >/dev/null 2>&1; then
+        $DEBUG && echo "Debug   : Gem '$g' is already installed."
     else
-        echo "○ gem $gem_name is not installed"
-        if install_gem "$gem_name"; then
-            INSTALLED_COUNT=$((INSTALLED_COUNT + 1))
-            if ! $CHECK; then
-                echo "✓ gem $gem_name installed ($(gem_version_line "$gem_name"))"
-            fi
-        else
-            if ! $CHECK; then
-                FAILED_COUNT=$((FAILED_COUNT + 1))
-                FAILED_STEPS+=("gem:$gem_name")
-                echo "Warning : Installation failed for gem '$gem_name'"
-            fi
-        fi
+        $DEBUG && echo "Debug   : Gem '$g' is NOT installed."
+        TO_INSTALL+=("$g")
     fi
 done
 
-if $CHECK; then
-    echo "Result  : assert_gems check complete"
-else
-    if [[ $FAILED_COUNT -eq 0 ]]; then
-        if [[ $INSTALLED_COUNT -gt 0 ]]; then
-            echo "Result  : assert_gems: installed $INSTALLED_COUNT gem(s), $ALREADY_INSTALLED_COUNT already present"
-        else
-            echo "Result  : assert_gems: all gems already installed"
-        fi
-    else
-        echo "Error   : assert_gems: failed steps count: $FAILED_COUNT"
-        [[ ${#FAILED_STEPS[@]} -gt 0 ]] && echo "Error   : assert_gems: failed steps: ${FAILED_STEPS[*]}"
+install_gem() {
+    local g=$1
+    gem install --user-install --no-document "$g" && return 0
+    # rouge >= 4 needs a C extension (strscan) and so ruby-dev; 3.30.0 is the last
+    # pure-Ruby release and renders the same highlighting for our listings.
+    [[ "$g" == "rouge" ]] && gem install --user-install --no-document -v 3.30.0 rouge
+}
+
+if [[ ${#TO_INSTALL[@]} -gt 0 ]]; then
+    if $CHECK; then
+        echo "Check   : ${#TO_INSTALL[@]} gem(s) would be installed: ${TO_INSTALL[*]}"
         exit 1
     fi
-fi
-
-if ! $CHECK; then
-    for gem_name in "${GEM_PACKAGES[@]}"; do
-        if ! is_gem_installed "$gem_name"; then
-            echo "Warning : $gem_name installation verification failed"
-        fi
+    echo "Info    : Installing ${#TO_INSTALL[@]} missing gem(s): ${TO_INSTALL[*]}"
+    failed=()
+    for g in "${TO_INSTALL[@]}"; do
+        install_gem "$g" || failed+=("$g")
     done
-    verify_gem_commands || true
+    if [[ ${#failed[@]} -gt 0 ]]; then
+        echo "Error   : Failed to install gem(s): ${failed[*]}" >&2
+        exit 1
+    fi
+    echo "Result  : Successfully installed ${#TO_INSTALL[@]} gem(s)."
+else
+    echo "Result  : All ${#GEMS[@]} gem(s) already installed."
 fi
 
-echo "Result  : assert_gems finished successfully"
-exit 0
+# --user-install binstubs are not always on PATH; say so once rather than let a later
+# "command not found" look like a failed install.
+GEM_BIN="$(ruby -e 'require "rubygems"; print Gem.user_dir' 2>/dev/null)/bin"
+if [[ -d "$GEM_BIN" ]] && [[ ":$PATH:" != *":$GEM_BIN:"* ]]; then
+    echo "Info    : Gem executables live in $GEM_BIN, which is not on PATH."
+fi

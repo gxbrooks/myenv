@@ -3,7 +3,7 @@
 # Assert MyEnv Personal Environment
 #
 # Orchestrates: assert_packages.sh (kitty, Claude Code, Claude Desktop, draw.io, csdm-injector, context-variables .debs),
-# assert_gems.sh (AsciiDoctor PDF/diagram gems), assert_git.sh, assert_bashrc.sh,
+# assert_asciidoctor.sh (AsciiDoctor gems + graphviz), assert_git.sh, assert_bashrc.sh,
 # assert_dotfiles.sh, assert_extensions.sh, assert_sublime.sh, assert_onedrive.sh,
 # assert_xfce4.sh
 # Idempotent and safe to run multiple times.
@@ -63,7 +63,7 @@ script_path="${BASH_SOURCE[0]}"
 script_name="$(basename "$script_path")"
 script_dir="$(cd "$(dirname "$script_path")" && pwd)"
 packages_script="$script_dir/assert/assert_packages.sh"
-gems_script="$script_dir/assert/assert_gems.sh"
+asciidoctor_script="$script_dir/assert/assert_asciidoctor.sh"
 bashrc_script="$script_dir/assert_bashrc.sh"
 git_assert_script="$script_dir/assert_git.sh"
 xfce_assert_script="$script_dir/assert/assert_xfce4.sh"
@@ -180,9 +180,9 @@ if ! run_step "assert_packages" "$packages_script" "${common_args[@]}"; then
     echo "Warning : assert_packages step failed"
 fi
 
-# --- Ruby gems (AsciiDoctor PDF/diagram; requires ruby-rubygems from assert_packages) ---
-if ! run_step "assert_gems" "$gems_script" "${common_args[@]}"; then
-    echo "Warning : assert_gems step failed"
+# --- AsciiDoctor toolchain (gems + graphviz; renders .adoc via utils/render_adoc.sh) ---
+if ! run_step "assert_asciidoctor" "$asciidoctor_script" "${common_args[@]}"; then
+    echo "Warning : assert_asciidoctor step failed"
 fi
 
 # --- Git identity and SSH (all git/SSH logic lives in assert_git.sh) ---

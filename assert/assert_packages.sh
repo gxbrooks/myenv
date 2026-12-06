@@ -1065,7 +1065,10 @@ ensure_kitty_default_terminal() {
 
 EXTERNAL_REPO_PACKAGES=(sublime-text google-chrome-stable claude-desktop)
 STANDARD_PACKAGES=(kitty kitty-terminfo gnome-keyring libsecret-1-0 seahorse gh openssh-client keychain okular xfce4-screenshooter libreoffice)
-DOCS_PACKAGES=(asciidoctor ruby-rubygems graphviz plantuml)
+# The asciidoctor CLI and its extensions come from gems (assert_asciidoctor.sh);
+# an apt asciidoctor would shadow them at a different version. apt owns only the
+# Ruby interpreter and the native diagram tools.
+DOCS_PACKAGES=(ruby-full graphviz plantuml)
 NETWORK_PACKAGES=(nmap speedtest-cli)
 ALL_APT_PACKAGES=("${EXTERNAL_REPO_PACKAGES[@]}" "${STANDARD_PACKAGES[@]}" "${DOCS_PACKAGES[@]}" "${NETWORK_PACKAGES[@]}")
 
