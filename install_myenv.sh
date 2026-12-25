@@ -259,6 +259,11 @@ git_args=("${common_args[@]}")
 echo "Info    : Running myenv asserts from $INSTALL_DIR"
 
 run_step "assert_packages" bash "$INSTALL_DIR/assert/assert_packages.sh" "${common_args[@]}"
+# AsciiDoctor is gems rather than apt, so assert_packages does not cover it. Without this a
+# fresh install has pandoc (DOCS_PACKAGES) but cannot render .adoc; assert_myenv.sh has run
+# this step for a while and install_myenv.sh did not, which is why a reinstall looked complete
+# and render_adoc.sh still failed.
+run_step "assert_asciidoctor" bash "$INSTALL_DIR/assert/assert_asciidoctor.sh" "${common_args[@]}"
 run_step "assert_git" bash "$INSTALL_DIR/assert_git.sh" "${git_args[@]}"
 run_step "assert_bashrc" bash "$INSTALL_DIR/assert_bashrc.sh" "${common_args[@]}"
 run_step "assert_dotfiles" bash "$INSTALL_DIR/assert/assert_dotfiles.sh" --merge "${common_args[@]}"

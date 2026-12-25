@@ -1068,7 +1068,7 @@ STANDARD_PACKAGES=(kitty kitty-terminfo gnome-keyring libsecret-1-0 seahorse gh 
 # The asciidoctor CLI and its extensions come from gems (assert_asciidoctor.sh);
 # an apt asciidoctor would shadow them at a different version. apt owns only the
 # Ruby interpreter and the native diagram tools.
-DOCS_PACKAGES=(ruby-full graphviz plantuml)
+DOCS_PACKAGES=(ruby-full graphviz plantuml pandoc)
 NETWORK_PACKAGES=(nmap speedtest-cli)
 ALL_APT_PACKAGES=("${EXTERNAL_REPO_PACKAGES[@]}" "${STANDARD_PACKAGES[@]}" "${DOCS_PACKAGES[@]}" "${NETWORK_PACKAGES[@]}")
 
